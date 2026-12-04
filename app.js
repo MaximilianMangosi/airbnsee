@@ -146,7 +146,7 @@ function panelLocation(l) {
       <div class="vmeta" style="flex-direction:column;gap:4px"><span><b>${l.d.toFixed(1)} km</b> from the centre of ${esc(city(l))}</span><span>Area: <b>${esc(l.nb)}</b></span><span>Guests rate the location <b>${l.rl.toFixed(2)}</b> / 5</span></div>
       <p class="intro">In ${esc(city(l))}, listings within 1 km of the centre typically get ${near.length ? sPct(median(near)) : '–'} for location; 3 km or more out, ${far.length ? sPct(median(far)) : '–'}.</p>
       <div><div class="scale" id="scale"></div><div class="scale-l"><span>cheaper areas</span><span>pricier areas</span></div></div>
-      <p class="intro" style="font-size:14px">Each square shows the average location effect of the listings inside it.</p>
+      <p class="intro" style="font-size:14px">Each square shows the average location effect of the listings inside it. Map data © OpenStreetMap contributors.</p>
     </div></div>`;
 }
 const ICONS = {
@@ -170,12 +170,33 @@ function panelBlind(l) {
 }
 
 /* ---------- location map (SVG, drawn at real size) ---------- */
-const STOPS = [[240, 236, 238], [255, 56, 92], [122, 10, 36]];
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
 function ramp(t) {
+  const STOPS = isDark() ? [[74, 58, 64], [255, 90, 117], [255, 196, 206]] : [[240, 236, 238], [255, 56, 92], [122, 10, 36]];
   t = Math.max(0, Math.min(1, t)); const i = t < 0.5 ? 0 : 1, u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
   const c = STOPS[i].map((v, k) => Math.round(v + (STOPS[i + 1][k] - v) * u)); return `rgb(${c})`;
 }
 let mapObs = [];
+const BASEMAP = {}, BASEMAP_LOADING = {};
+function loadBasemap(name) {
+  const key = name.toLowerCase();
+  if (BASEMAP[key] || BASEMAP_LOADING[key]) return BASEMAP_LOADING[key] || Promise.resolve(BASEMAP[key]);
+  BASEMAP_LOADING[key] = fetch('data/map-' + key + '.json').then(r => r.json()).then(d => { BASEMAP[key] = d; return d; }).catch(() => null);
+  return BASEMAP_LOADING[key];
+}
+function basemapSvg(bm, px, py) {
+  if (!bm) return '';
+  const [ox, oy] = bm.origin, k = 1 / bm.scale;
+  const path = (arrs, close) => arrs.map(a => { let d = ''; for (let i = 0; i < a.length; i += 2) d += (i ? 'L' : 'M') + px(ox + a[i] * k).toFixed(1) + ' ' + py(oy + a[i + 1] * k).toFixed(1); return close ? d + 'Z' : d; }).join('');
+  return `<g class="base" aria-hidden="true">
+    <path d="${path(bm.green, true)}" class="b-green"/>
+    <path d="${path(bm.waterpoly, true)}" class="b-water"/>
+    <path d="${path(bm.minor)}" class="b-minor"/>
+    <path d="${path(bm.major)}" class="b-major"/>
+    <path d="${path(bm.stream)}" class="b-stream"/>
+    <path d="${path(bm.river)}" class="b-river"/>
+  </g>`;
+}
 function drawMap(l, id = 'map', hmin = 340, hmax = 520) {
   const box = document.getElementById(id); if (!box) return;
   const pts = L.filter(x => x.c === l.c);
@@ -201,11 +222,11 @@ function drawMap(l, id = 'map', hmin = 340, hmax = 520) {
     }
     const vals = [...grid.values()].filter(g => g[1] >= 2).map(g => g[0] / g[1]);
     const vlo = q(vals, 0.05), vhi = q(vals, 0.95);
-    let out = '';
+    let out = basemapSvg(BASEMAP[city(l).toLowerCase()], px, py);
     for (const [key, g] of grid) {
       if (g[1] < 2) continue;
       const [gx, gy] = key.split(',').map(Number), t = (g[0] / g[1] - vlo) / (vhi - vlo || 1);
-      out += `<rect x="${(m + gx * cell).toFixed(1)}" y="${(m + gy * cell).toFixed(1)}" width="${(cell - 1.5).toFixed(1)}" height="${(cell - 1.5).toFixed(1)}" rx="3" fill="${ramp(t)}" opacity=".92"/>`;
+      out += `<rect x="${(m + gx * cell).toFixed(1)}" y="${(m + gy * cell).toFixed(1)}" width="${(cell - 1.5).toFixed(1)}" height="${(cell - 1.5).toFixed(1)}" rx="3" fill="${ramp(t)}" class="cell"/>`;
     }
     const cx = px(centre.lon), cy = py(centre.lat), lx = px(l.lon), ly = py(l.lat);
     out += `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--bg)" stroke="var(--ink)" stroke-width="2.5"/>`;
@@ -216,6 +237,7 @@ function drawMap(l, id = 'map', hmin = 340, hmax = 520) {
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${out}</svg>`;
   };
   const ob = new ResizeObserver(draw); ob.observe(box); mapObs.push(ob);
+  if (!BASEMAP[city(l).toLowerCase()]) loadBasemap(city(l)).then(() => { if (document.body.contains(box)) draw(); });
 }
 
 const SPACE_IC = {
